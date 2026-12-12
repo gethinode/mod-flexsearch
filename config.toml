@@ -46,6 +46,9 @@
 
 [params.modules.flexsearch]
     integration = "core"
+    # "flexsearch" (default) or "hugo" for Hugo's native search (experimental,
+    # Hugo v0.172.0+ with `[search] enable = true`); see GetSearchEngine.html.
+    engine = "flexsearch"
     canonifyURLs = false
     frontmatter = false
     filter = ""

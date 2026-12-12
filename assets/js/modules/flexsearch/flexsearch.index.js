@@ -1,4 +1,5 @@
 {{- $lazy := site.Params.modules.flexsearch.lazyLoad | default false -}}
+{{- $engine := partialCached "utilities/GetSearchEngine.html" . site.Language.Lang -}}
 const search = document.querySelector('.search-input')
 const suggestions = document.querySelector('.search-suggestions')
 const background = document.querySelector('.search-background')
@@ -6,7 +7,63 @@ const form = search !== null ? search.closest('.search') : null
 const spinner = form !== null ? form.querySelector('.search-spinner') : null
 const status = form !== null ? form.querySelector('.search-status') : null
 const placeholder = search !== null ? search.placeholder : ''
+const maxResult = 5;
 
+/*
+  The search backend. Both engines expose the same two functions, so the input
+  handling, the loading state and the suggestion list below are shared:
+
+  - load() prepares the engine and resolves once it can answer queries. A
+    rejected load is retried on the next search interaction.
+  - query(text) resolves to at most maxResult suggestions, each a
+    { href, title, description } object, in ranking order.
+
+  Only the selected engine is emitted (see utilities/GetSearchEngine.html).
+*/
+{{- if eq $engine "hugo" }}
+{{- /*
+  Hugo's native search client is published per language by Site.SearchClient.
+  In production it is minified and fingerprinted, so a new index format never
+  meets a cached client of an older build.
+*/}}
+{{- $client := site.SearchClient -}}
+{{- if hugo.IsProduction }}{{ $client = $client | minify | fingerprint }}{{ end }}
+/*
+  Hugo's native search (experimental, Hugo v0.172.0 and later). The client is an
+  ES module that Hugo generates next to its chunked index; it fetches only the
+  index chunks a query needs. It is imported on demand, which classic scripts
+  support too. createSearch() caches a failed initialization, so every load
+  attempt starts from a fresh instance.
+
+  import() resolves a relative specifier against the URL of the calling script,
+  not the page: when the bundle is served from another origin (a CDN), a
+  root-relative path would not resolve. Resolve it against the page instead.
+*/
+const backend = (() => {
+  const clientUrl = new URL({{ $client.RelPermalink | jsonify }}, document.baseURI).href;
+  let searcher = null;
+
+  return {
+    async load() {
+      const { createSearch } = await import(clientUrl);
+      const instance = createSearch();
+      await instance.init();
+      searcher = instance;
+    },
+    async query(text) {
+      // Group the hits per page so a page appears once, linked to its best hit:
+      // a heading anchor when the site indexes fragments, otherwise the page.
+      const { results } = await searcher.search(text, { limit: maxResult, groupByPage: true });
+      return results.map((page) => {
+        const hit = page.hits[0];
+        const pageTitle = page.hierarchy[page.hierarchy.length - 1] || hit.title;
+        const title = hit.anchor && hit.title && hit.title !== pageTitle ? `${pageTitle} › ${hit.title}` : pageTitle;
+        return { href: hit.url, title: title, description: hit.snippet || '' };
+      });
+    }
+  };
+})();
+{{- else }}
 const encoder = new FlexSearch.Encoder(FlexSearch.Charset.LatinSimple);
 encoder.assign({ minlength: 3 });
 
@@ -39,55 +96,6 @@ var index = new FlexSearch.Document({
 });
 
 /*
-  The index data is fetched from a standalone per-language JSON asset that is
-  published by the assets/search-index.html partial via templates.Defer, i.e.
-  after all pages have rendered. Keeping the payload out of the script bundle
-  keeps the expensive index build off the render critical path. By default the
-  fetch starts as soon as this script executes; with lazyLoad enabled it is
-  postponed until the first search interaction. A data-search-index attribute
-  on the search input (legacy lazy-mode layouts) overrides the built-in URL.
-
-  Once the visitor interacts with the search input, the input reports the
-  state of the index until it is ready: a spinner and a loading placeholder
-  while it loads, or an unavailable placeholder when loading failed. A failed
-  load is retried on the next interaction.
-*/
-let indexStatus = 'idle'; // idle | loading | ready | error
-let engaged = false; // whether the visitor has interacted with the search input
-
-function loadIndex() {
-  if (indexStatus === 'loading' || indexStatus === 'ready') return;
-  indexStatus = 'loading';
-  search.setAttribute('aria-busy', 'true');
-  renderStatus();
-
-  const url = search.dataset.searchIndex || {{ partial "utilities/GetSearchIndex.html" . | jsonify }};
-
-  fetch(url)
-    .then((response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response.json();
-    })
-    .then(addDocs)
-    .then(() => {
-      indexStatus = 'ready';
-      search.removeAttribute('aria-busy');
-      search.addEventListener('input', showResults, true);
-      renderStatus();
-      // Honor a query typed while the index was still loading.
-      if (search.value) showResults.call(search);
-    })
-    .catch((err) => {
-      // Retrying is safe after a partial build: FlexSearch updates a document
-      // whose id is already indexed instead of adding it twice.
-      indexStatus = 'error';
-      search.removeAttribute('aria-busy');
-      renderStatus();
-      console.error('flexsearch: failed to load search index', err);
-    });
-}
-
-/*
   Adding documents is synchronous and CPU-bound: a multi-megabyte index takes
   seconds to build, which would block the main thread for the whole build and
   freeze the spinner and any typing along with it. Instead, add the documents in
@@ -113,6 +121,74 @@ async function addDocs(docs) {
     } while (i < docs.length && performance.now() < deadline);
     if (i < docs.length) await yieldToMain();
   }
+}
+
+/*
+  The index data is fetched from a standalone per-language JSON asset that is
+  published by the assets/search-index.html partial via templates.Defer, i.e.
+  after all pages have rendered. Keeping the payload out of the script bundle
+  keeps the expensive index build off the render critical path. A
+  data-search-index attribute on the search input (legacy lazy-mode layouts)
+  overrides the built-in URL.
+*/
+const backend = {
+  load() {
+    const url = search.dataset.searchIndex || {{ partial "utilities/GetSearchIndex.html" . | jsonify }};
+    return fetch(url)
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      })
+      // Retrying is safe after a partial build: FlexSearch updates a document
+      // whose id is already indexed instead of adding it twice.
+      .then(addDocs);
+  },
+  query(text) {
+    // index.search() returns results per indexed field; flatten and dedupe them by href
+    const results = index.search(text, { index: ['title', 'description', 'content'], limit: maxResult, enrich: true });
+    const docs = new Map();
+    for (const result of results.flatMap(r => r.result)) {
+      if (docs.has(result.doc.href)) continue;
+      docs.set(result.doc.href, result.doc);
+    }
+    return Promise.resolve([...docs.values()].slice(0, maxResult));
+  }
+};
+{{- end }}
+
+/*
+  By default the index starts loading as soon as this script executes; with
+  lazyLoad enabled it is postponed until the first search interaction.
+
+  Once the visitor interacts with the search input, the input reports the
+  state of the index until it is ready: a spinner and a loading placeholder
+  while it loads, or an unavailable placeholder when loading failed. A failed
+  load is retried on the next interaction.
+*/
+let indexStatus = 'idle'; // idle | loading | ready | error
+let engaged = false; // whether the visitor has interacted with the search input
+
+function loadIndex() {
+  if (indexStatus === 'loading' || indexStatus === 'ready') return;
+  indexStatus = 'loading';
+  search.setAttribute('aria-busy', 'true');
+  renderStatus();
+
+  backend.load()
+    .then(() => {
+      indexStatus = 'ready';
+      search.removeAttribute('aria-busy');
+      search.addEventListener('input', showResults, true);
+      renderStatus();
+      // Honor a query typed while the index was still loading.
+      if (search.value) showResults.call(search);
+    })
+    .catch((err) => {
+      indexStatus = 'error';
+      search.removeAttribute('aria-busy');
+      renderStatus();
+      console.error('flexsearch: failed to load search index', err);
+    });
 }
 
 /*
@@ -198,18 +274,23 @@ function suggestionFocus(e) {
 }
 
 /*
-Source:
-  - https://github.com/nextapps-de/flexsearch#index-documents-field-search
-  - https://raw.githack.com/nextapps-de/flexsearch/master/demo/autocomplete.html
+  Queries resolve asynchronously with the native engine, which fetches index
+  chunks on demand, so a slow answer may arrive after the visitor typed on.
+  Every query takes a sequence number and only the latest one renders.
 */
-function showResults() {
-  const maxResult = 5;
-  var searchQuery = this.value;
-  // filter the results for the currently tagged language
-  const lang = document.documentElement.lang;
-  var results = null;
+let querySeq = 0;
+
+async function showResults() {
+  const searchQuery = this.value;
+  const seq = ++querySeq;
+  let docs = [];
   if (searchQuery) {
-    results = index.search(searchQuery, { index: ['title', 'description', 'content'], limit: maxResult, enrich: true });
+    try {
+      docs = await backend.query(searchQuery);
+    } catch (err) {
+      console.error('flexsearch: search failed', err);
+    }
+    if (seq !== querySeq) return;
     if (background !== null) {
       background.style.setProperty('--image-opacity', '0')
     }
@@ -219,35 +300,29 @@ function showResults() {
     }
   }
 
-  // flatten results since index.search() returns results for each indexed field
-  const flatResults = new Map(); // keyed by href to dedupe results
-  if (results !== null) {
-    for (const result of results.flatMap(r => r.result)) {
-      if (flatResults.has(result.doc.href)) continue;
-      flatResults.set(result.doc.href, result.doc);
-    }
-  }
-
   suggestions.innerHTML = "";
   suggestions.classList.remove('d-none');
 
   // inform user that no results were found
-  if (flatResults.size === 0 && searchQuery) {
+  if (docs.length === 0 && searchQuery) {
     const msg = suggestions.dataset.noResults;
     const noResultsMessage = document.createElement('div')
-    noResultsMessage.innerHTML = `${msg} "<strong>${searchQuery}</strong>"`
+    noResultsMessage.append(`${msg} "`);
+    const term = document.createElement('strong');
+    term.textContent = searchQuery;
+    noResultsMessage.append(term, '"');
     noResultsMessage.classList.add("suggestion__no-results");
     suggestions.appendChild(noResultsMessage);
     return;
   }
 
   // construct a list of suggestions
-  for (const [href, doc] of flatResults) {
+  for (const doc of docs) {
     const entry = document.createElement('div');
     suggestions.appendChild(entry);
 
     const a = document.createElement('a');
-    a.href = href;
+    a.href = doc.href;
     entry.appendChild(a);
 
     const title = document.createElement('span');
@@ -260,8 +335,6 @@ function showResults() {
     description.textContent = doc.description;
     description.classList.add("suggestion__description");
     a.appendChild(description);
-
-    suggestions.appendChild(entry);
 
     if (suggestions.childElementCount == maxResult) break;
   }

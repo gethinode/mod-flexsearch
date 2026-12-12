@@ -38,8 +38,15 @@
     of a multilingual site). Raw mode indexes .RawContent with shortcode
     tags stripped and never touches the content cache; see
     utilities/GetSearchDocs.html for details.
+
+    Engine gate: with the "hugo" engine in effect (see
+    utilities/GetSearchEngine.html), Hugo builds and publishes its own search
+    index, so this partial publishes nothing and skips the walk over every
+    page's content altogether.
 */ -}}
-{{- if and (le (hugo.Version.Compare "0.164.0") 0) (not hugo.IsServer) -}}
+{{- if eq (partialCached "utilities/GetSearchEngine.html" . site.Language.Lang) "hugo" -}}
+    {{- /* Hugo's native search publishes its own index; nothing to do */ -}}
+{{- else if and (le (hugo.Version.Compare "0.164.0") 0) (not hugo.IsServer) -}}
     {{- with (templates.Defer (dict
         "key" (printf "flexsearch-index-%s" site.Language.Lang)
         "data" (dict "site" site)

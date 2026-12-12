@@ -49,6 +49,7 @@ This module supports the following parameters (see the section `params.modules` 
 | `flexsearch.filter`       | "params" | Restricts the scanned frontmatter variables to the named filter. By default, all front matter variables are scanned. Only applicable when `flexsearch.frontmatter` is set. |
 | `flexsearch.summaryOnly`  | false    | If set, indexes each page's summary instead of its full content. Reduces the size of the generated search index considerably on large sites, at the cost of matching only summary text. |
 | `flexsearch.lazyLoad`     | false    | If set, postpones fetching the search index until the visitor's first search interaction. By default the index is fetched as soon as the page's scripts run. See the note below on how the index is published. |
+| `flexsearch.engine`       | "flexsearch" | Selects the search engine: `flexsearch`, or `hugo` for Hugo's native search (experimental, Hugo v0.172.0 or later). See [Native search engine](#native-search-engine-experimental) below. |
 
 > [!NOTE]
 > The search index is published as a separate per-language JSON asset
@@ -71,6 +72,47 @@ that override the `search-input.html` partial or the `ModalSearch` shortcode
 should include `assets/search-status.html` directly after the search input to
 get the loading indicator; without it, search works as before but shows no
 progress.
+
+### Native search engine (experimental)
+
+Hugo v0.172.0 introduced a native search engine: Hugo builds a chunked inverted
+index of the site and publishes a small client script that queries it in the
+browser, fetching only the index chunks a query needs. Set `engine = "hugo"` to
+let the module's search input and modal query that index instead of FlexSearch.
+The engine needs both of the following; when either is missing, the module falls
+back to FlexSearch and logs a warning (id `warn-flexsearch-engine`):
+
+- Hugo v0.172.0 or later;
+- native search enabled in the site configuration, which the module does not do
+  on the site's behalf:
+
+  ```toml
+  [search]
+    enable = true
+
+  [params.modules.flexsearch]
+    engine = "hugo"
+  ```
+
+Hugo marks native search as experimental, so its configuration and index format
+may change in a later Hugo release. With the `hugo` engine in effect:
+
+- Hugo's `[search]` configuration controls what is indexed (`fields`,
+  `fragments`, `includes`, `excludes`, `facets`); the FlexSearch settings
+  `canonifyURLs`, `frontmatter`, `filter` and `summaryOnly` do not apply.
+  `lazyLoad` still decides when the client loads.
+- Hugo indexes pages, sections and the home page by default, and it does not
+  read `searchExclude` or a page's robots directive. Exclude pages with
+  `[[search.excludes]]` path matchers instead.
+- The module publishes no `js/flexsearch-index.<lang>.json`, which skips the
+  walk over every page's content during the build.
+- The suggestions show one result per page. With `fragments = true`, a result
+  links to the heading that best matches the query.
+- The FlexSearch library remains part of the script bundle; only its index is
+  dropped.
+- A strict Content Security Policy needs `script-src 'self'` and
+  `connect-src 'self'`, since the client is imported from, and fetches the index
+  from, the site's own origin.
 
 In addition, the module recognizes the following site parameters (see the section `params.navigation` in `config.toml`):.
 

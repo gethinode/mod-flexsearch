@@ -55,8 +55,9 @@ The module imports `github.com/nextapps-de/flexsearch` and mounts its bundle to 
 - `layouts/_partials/assets/search-index.html`: Publishes the index documents as a per-language JSON asset from a `templates.Defer` block — i.e. after all pages have rendered, keeping the expensive `.Plain` walk off the render critical path. Included by `search-input.html` and `ModalSearch.html`; renders no output
 - `layouts/_partials/utilities/GetSearchIndexPath.html`: Returns the deterministic publish path of the index asset (`js/flexsearch-index.<lang>.json`)
 - `layouts/_partials/utilities/GetSearchIndex.html`: Returns the URL of the index asset (embedded into the runtime bundle at build time)
+- `layouts/_partials/utilities/GetSearchEngine.html`: Resolves `flexsearch.engine` to the engine in effect, `flexsearch` or `hugo`. `hugo` (Hugo's native search) is granted only on Hugo >= 0.172.0 with `[search] enable = true`; otherwise it falls back to `flexsearch` and warns (`warn-flexsearch-engine`)
 - `layouts/index.searchindex.json`: Legacy layout for the deprecated `searchindex` output format — now always emits an empty array; kept so sites that still list the format keep building
-- `assets/js/modules/flexsearch/flexsearch.index.js`: FlexSearch initialization and search logic; fetches the index asset at runtime
+- `assets/js/modules/flexsearch/flexsearch.index.js`: Search runtime. Emits one backend per engine behind a shared `load()` / `query()` interface: FlexSearch (fetches the index asset) or Hugo's native client (imported from `Site.SearchClient`). The input handling, loading state and suggestion list are shared
 
 **Search index configuration:**
 - The index documents are built by `GetSearchDocs.html` from Hugo's page content
@@ -89,6 +90,11 @@ The module imports `github.com/nextapps-de/flexsearch` and mounts its bundle to 
   to the browser (`scheduler.yield()`, else `setTimeout`), because adding a
   multi-megabyte index in one loop blocks the main thread for seconds
 
+**Engine tests:** `scripts/check-search-engine.mjs` (part of `pnpm test`) rebuilds the
+exampleSite with `engine = "hugo"`. On Hugo < 0.172 it asserts the FlexSearch fallback; on
+0.172+ it asserts the native index and client are published, the FlexSearch index is not,
+and that the build falls back while `[search] enable` is unset.
+
 **Search behavior:**
 - Shows up to 5 results across title, description, and content fields
 - Deduplicates results by URL
@@ -114,6 +120,7 @@ Module configuration in `config.toml` under `params.modules.flexsearch`:
 - `summaryOnly` (default: false): Index page summaries instead of full content
 - `lazyLoad` (default: false): Postpone fetching the search-index JSON until the first search interaction, instead of fetching it as soon as the page's scripts run
 - `localize` (default: true): Enable language-specific search
+- `engine` (default: "flexsearch"): `flexsearch`, or `hugo` for Hugo's native search (experimental). With `hugo` in effect, Hugo's `[search]` config controls indexing, `search-index.html` publishes nothing, and `searchExclude`/robots are not honored (use `[[search.excludes]]`)
 
 Navigation configuration under `params.navigation.search`:
 - `enabled` (default: false): Enable search in navigation

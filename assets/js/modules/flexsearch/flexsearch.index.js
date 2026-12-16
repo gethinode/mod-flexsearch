@@ -28,6 +28,7 @@ const maxResult = 5;
 */}}
 {{- $client := site.SearchClient -}}
 {{- if hugo.IsProduction }}{{ $client = $client | minify | fingerprint }}{{ end }}
+{{- $exactFacet := lower (string (site.Params.modules.flexsearch.exactFacet | default "")) -}}
 /*
   Hugo's native search (experimental, Hugo v0.172.0 and later). The client is an
   ES module that Hugo generates next to its chunked index; it fetches only the
@@ -41,7 +42,30 @@ const maxResult = 5;
 */
 const backend = (() => {
   const clientUrl = new URL({{ $client.RelPermalink | jsonify }}, document.baseURI).href;
+  /*
+    exactFacet names a facet of the site's [search] configuration, such as a
+    page identifier. A query equal to one of the facet's values, ignoring case
+    and surrounding space, lists the pages carrying that value first. Ranking
+    alone cannot do this: the client splits "CAP-03" into "cap" and "03", so a
+    page carrying "CAP-02-03" can outrank the page whose value is "CAP-03".
+  */
+  const exactFacet = {{ $exactFacet | jsonify }};
   let searcher = null;
+  let facetValues = null;
+
+  // Resolves to the result pages whose exactFacet value equals the query.
+  async function exactPages(text) {
+    const term = text.trim().toLowerCase();
+    if (!exactFacet || !term) return [];
+    if (facetValues === null) {
+      const facets = await searcher.filters();
+      facetValues = new Map(Object.keys(facets[exactFacet] ?? {}).map((value) => [value.toLowerCase(), value]));
+    }
+    const value = facetValues.get(term);
+    if (value === undefined) return [];
+    const { results } = await searcher.search('', { limit: maxResult, groupByPage: true, filters: { [exactFacet]: value } });
+    return results;
+  }
 
   return {
     async load() {
@@ -49,12 +73,18 @@ const backend = (() => {
       const instance = createSearch();
       await instance.init();
       searcher = instance;
+      facetValues = null;
     },
     async query(text) {
       // Group the hits per page so a page appears once, linked to its best hit:
       // a heading anchor when the site indexes fragments, otherwise the page.
-      const { results } = await searcher.search(text, { limit: maxResult, groupByPage: true });
-      return results.map((page) => {
+      // An exact facet match lists its page first, linked to the page itself.
+      const [exact, { results }] = await Promise.all([
+        exactPages(text),
+        searcher.search(text, { limit: maxResult, groupByPage: true })
+      ]);
+      const pinned = new Set(exact.map((page) => page.pageId));
+      return [...exact, ...results.filter((page) => !pinned.has(page.pageId))].slice(0, maxResult).map((page) => {
         const hit = page.hits[0];
         const pageTitle = page.hierarchy[page.hierarchy.length - 1] || hit.title;
         const title = hit.anchor && hit.title && hit.title !== pageTitle ? `${pageTitle} › ${hit.title}` : pageTitle;

@@ -49,6 +49,10 @@
     # "flexsearch" (default) or "hugo" for Hugo's native search (experimental,
     # Hugo v0.172.0+ with `[search] enable = true`); see GetSearchEngine.html.
     engine = "flexsearch"
+    # With the "hugo" engine: a facet of the site's [search] configuration, or a
+    # list of them, such as ["id", "search_pins"]. A query that equals one of a
+    # facet's values lists the page carrying it first.
+    exactFacet = []
     canonifyURLs = false
     frontmatter = false
     filter = ""

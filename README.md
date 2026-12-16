@@ -50,7 +50,7 @@ This module supports the following parameters (see the section `params.modules` 
 | `flexsearch.summaryOnly`  | false    | If set, indexes each page's summary instead of its full content. Reduces the size of the generated search index considerably on large sites, at the cost of matching only summary text. |
 | `flexsearch.lazyLoad`     | false    | If set, postpones fetching the search index until the visitor's first search interaction. By default the index is fetched as soon as the page's scripts run. See the note below on how the index is published. |
 | `flexsearch.engine`       | "flexsearch" | Selects the search engine: `flexsearch`, or `hugo` for Hugo's native search (experimental, Hugo v0.172.0 or later). See [Native search engine](#native-search-engine-experimental) below. |
-| `flexsearch.exactFacet`   | ""       | With the `hugo` engine, names a facet of the site's `[search]` configuration, such as a page identifier. A query that equals one of its values lists the matching page first. See [Exact matches on a facet](#exact-matches-on-a-facet). |
+| `flexsearch.exactFacet`   | []       | With the `hugo` engine, names a facet of the site's `[search]` configuration, or a list of them, such as a page identifier or pinned keywords. A query that equals one of a facet's values lists the matching page first. See [Exact matches on a facet](#exact-matches-on-a-facet). |
 
 > [!NOTE]
 > The search index is published as a separate per-language JSON asset
@@ -133,11 +133,36 @@ identifier as a facet and name the facet in `exactFacet`:
   exactFacet = "id"
 ```
 
-A query that equals a value of the facet, ignoring letter case and surrounding
-space, then lists the pages carrying that value first, linked to the page
-itself; the ranked results follow. Any other query is ranked as before. The
-facet's values are part of the search index, so name a facet that holds a short
-identifier per page.
+A query that equals a value of the facet, ignoring letter case and extra space,
+then lists the pages carrying that value first, linked to the page itself; the
+ranked results follow. Any other query is ranked as before. The facet's values
+are part of the search index, so name a facet that holds a short value per page.
+
+`exactFacet` also takes a list of facets, which can pin a page to a keyword. Give
+the page a list parameter, index it as a facet as well, and list it after the
+identifier:
+
+```toml
+[search]
+  facets = ["id", "search_pins"]
+
+[params.modules.flexsearch]
+  exactFacet = ["id", "search_pins"]
+```
+
+```yaml
+---
+title: Data Masking
+id: CAP-10-05
+search_pins: ["masking", "pii masking"]
+---
+```
+
+A query of `masking` or `PII masking` then lists that page first, but `mask` or
+`masking rules` do not: the whole query must equal the keyword. Pages matching
+an earlier facet come first, and each page appears once. Pages that share a
+value are listed in index order rather than by relevance, so keep a keyword on
+one page.
 
 In addition, the module recognizes the following site parameters (see the section `params.navigation` in `config.toml`):.
 

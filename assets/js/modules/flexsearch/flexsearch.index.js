@@ -28,7 +28,13 @@ const maxResult = 5;
 */}}
 {{- $client := site.SearchClient -}}
 {{- if hugo.IsProduction }}{{ $client = $client | minify | fingerprint }}{{ end }}
-{{- $exactFacet := lower (string (site.Params.modules.flexsearch.exactFacet | default "")) -}}
+{{- /* exactFacet takes one facet name or a list of them; blank names are dropped. */}}
+{{- $exactFacets := slice -}}
+{{- with site.Params.modules.flexsearch.exactFacet -}}
+  {{- range cond (reflect.IsSlice .) . (slice .) -}}
+    {{- with trim (string .) " " }}{{ $exactFacets = $exactFacets | append (lower .) }}{{ end -}}
+  {{- end -}}
+{{- end -}}
 /*
   Hugo's native search (experimental, Hugo v0.172.0 and later). The client is an
   ES module that Hugo generates next to its chunked index; it fetches only the
@@ -43,28 +49,41 @@ const maxResult = 5;
 const backend = (() => {
   const clientUrl = new URL({{ $client.RelPermalink | jsonify }}, document.baseURI).href;
   /*
-    exactFacet names a facet of the site's [search] configuration, such as a
-    page identifier. A query equal to one of the facet's values, ignoring case
-    and surrounding space, lists the pages carrying that value first. Ranking
+    exactFacets lists facets of the site's [search] configuration, such as a
+    page identifier or a list of keywords a page is pinned to. A query equal to
+    one of a facet's values, ignoring case and extra space, lists the pages
+    carrying that value first, in the order the facets are listed. Ranking
     alone cannot do this: the client splits "CAP-03" into "cap" and "03", so a
     page carrying "CAP-02-03" can outrank the page whose value is "CAP-03".
   */
-  const exactFacet = {{ $exactFacet | jsonify }};
+  const exactFacets = {{ $exactFacets | jsonify }};
+  const normalize = (text) => text.trim().replace(/\s+/g, ' ').toLowerCase();
   let searcher = null;
   let facetValues = null;
 
-  // Resolves to the result pages whose exactFacet value equals the query.
+  // Resolves to the result pages whose value in one of exactFacets equals the
+  // query, those of the first facet first, each page once.
   async function exactPages(text) {
-    const term = text.trim().toLowerCase();
-    if (!exactFacet || !term) return [];
+    const term = normalize(text);
+    if (!exactFacets.length || !term) return [];
     if (facetValues === null) {
       const facets = await searcher.filters();
-      facetValues = new Map(Object.keys(facets[exactFacet] ?? {}).map((value) => [value.toLowerCase(), value]));
+      facetValues = exactFacets.map((facet) => [facet, new Map(Object.keys(facets[facet] ?? {}).map((value) => [normalize(value), value]))]);
     }
-    const value = facetValues.get(term);
-    if (value === undefined) return [];
-    const { results } = await searcher.search('', { limit: maxResult, groupByPage: true, filters: { [exactFacet]: value } });
-    return results;
+    const pages = [];
+    const seen = new Set();
+    for (const [facet, values] of facetValues) {
+      const value = values.get(term);
+      if (value === undefined) continue;
+      const { results } = await searcher.search('', { limit: maxResult, groupByPage: true, filters: { [facet]: value } });
+      for (const page of results) {
+        if (!seen.has(page.pageId)) {
+          seen.add(page.pageId);
+          pages.push(page);
+        }
+      }
+    }
+    return pages;
   }
 
   return {

@@ -109,8 +109,8 @@ may change in a later Hugo release. With the `hugo` engine in effect:
   walk over every page's content during the build.
 - The suggestions show one result per page. With `fragments = true`, a result
   links to the heading that best matches the query.
-- The FlexSearch library remains part of the script bundle; only its index is
-  dropped.
+- The FlexSearch library is omitted from the script bundle too. Fallback builds
+  retain both the library and its index.
 - A strict Content Security Policy needs `script-src 'self'` and
   `connect-src 'self'`, since the client is imported from, and fetches the index
   from, the site's own origin.

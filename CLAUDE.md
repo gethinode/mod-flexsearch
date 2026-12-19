@@ -37,7 +37,7 @@ The repository follows Hugo's module structure with module mounts defined in `co
 - **content/**: Content mounts (including modal template)
 - **exampleSite/**: Test site that imports this module
 
-The module imports `github.com/nextapps-de/flexsearch` and mounts its bundle to `assets/js/modules/flexsearch/flexsearch.bundle.min.js`.
+The module imports `github.com/nextapps-de/flexsearch` and mounts its ES-module bundle to `assets/js/flexsearch/flexsearch.bundle.module.min.mjs`, outside the auto-bundled module directory.
 
 ### Search Implementation
 
@@ -57,7 +57,7 @@ The module imports `github.com/nextapps-de/flexsearch` and mounts its bundle to 
 - `layouts/_partials/utilities/GetSearchIndex.html`: Returns the URL of the index asset (embedded into the runtime bundle at build time)
 - `layouts/_partials/utilities/GetSearchEngine.html`: Resolves `flexsearch.engine` to the engine in effect, `flexsearch` or `hugo`. `hugo` (Hugo's native search) is granted only on Hugo >= 0.172.0 with `[search] enable = true`; otherwise it falls back to `flexsearch` and warns (`warn-flexsearch-engine`)
 - `layouts/index.searchindex.json`: Legacy layout for the deprecated `searchindex` output format — now always emits an empty array; kept so sites that still list the format keep building
-- `assets/js/modules/flexsearch/flexsearch.index.js`: Search runtime. Emits one backend per engine behind a shared `load()` / `query()` interface: FlexSearch (fetches the index asset) or Hugo's native client (imported from `Site.SearchClient`). The input handling, loading state and suggestion list are shared
+- `assets/js/modules/flexsearch/flexsearch.index.js`: Search runtime. Emits one backend per engine behind a shared `load()` / `query()` interface: FlexSearch (imports the ES-module library and fetches the index asset) or Hugo's native client (imported from `Site.SearchClient`). The FlexSearch import is emitted only in its own branch, so native-engine bundles exclude the library. The input handling, loading state and suggestion list are shared
 
 **Search index configuration:**
 - The index documents are built by `GetSearchDocs.html` from Hugo's page content
@@ -92,8 +92,8 @@ The module imports `github.com/nextapps-de/flexsearch` and mounts its bundle to 
 
 **Engine tests:** `scripts/check-search-engine.mjs` (part of `pnpm test`) rebuilds the
 exampleSite with `engine = "hugo"`. On Hugo < 0.172 it asserts the FlexSearch fallback; on
-0.172+ it asserts the native index and client are published, the FlexSearch index is not,
-and that the build falls back while `[search] enable` is unset.
+0.172+ it asserts the native index and client are published, the FlexSearch index and library
+are not, and that the build falls back with the FlexSearch library while `[search] enable` is unset.
 
 **Search behavior:**
 - Shows up to 5 results across title, description, and content fields

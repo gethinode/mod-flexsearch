@@ -39,10 +39,10 @@ if (Number(match[1]) === 0 && Number(match[2]) < 172) {
   process.exit(0)
 }
 
-// Returns the source of `const backend = (() => { ... })();` from the bundle,
-// matching braces from its opening line.
+// Returns the backend's immediately invoked function from the bundle, matching
+// braces from its opening declaration. Esbuild may convert `const` to `var`.
 function backendSource (bundle) {
-  const start = bundle.indexOf('const backend = (() => {')
+  const start = bundle.search(/(?:const|var) backend = \(\(\) => \{/)
   if (start < 0) return null
   let depth = 0
   for (let i = bundle.indexOf('{', start); i < bundle.length; i++) {
@@ -66,7 +66,7 @@ const realFetch = globalThis.fetch
 async function build (dest, toml) {
   const config = join(dest, 'exact-facet.toml')
   await writeFile(config, `[search]\n  enable = true\n${toml}`)
-  execSync(`hugo --gc -s exampleSite --config hugo.toml,"${config}" -d "${join(dest, 'public')}" --logLevel warn 2>&1`, {
+  execSync(`hugo -e development --gc -s exampleSite --config hugo.toml,"${config}" -d "${join(dest, 'public')}" --logLevel warn 2>&1`, {
     env: { ...process.env, HUGO_PARAMS_MODULES_FLEXSEARCH_ENGINE: 'hugo' },
     encoding: 'utf8'
   })

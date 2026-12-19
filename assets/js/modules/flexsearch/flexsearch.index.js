@@ -113,6 +113,7 @@ const backend = (() => {
   };
 })();
 {{- else }}
+import FlexSearch from './flexsearch/flexsearch.bundle.module.min.mjs';
 const encoder = new FlexSearch.Encoder(FlexSearch.Charset.LatinSimple);
 encoder.assign({ minlength: 3 });
 

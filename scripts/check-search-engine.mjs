@@ -8,9 +8,9 @@
     back to FlexSearch, publish its index, publish no native index, and warn.
   - On Hugo v0.172.0 or later with `[search] enable = true` (HUGO_SEARCH_ENABLE),
     the build must publish Hugo's native index and client, skip the FlexSearch
-    index, and point the runtime bundle at a client file that exists.
+    index and library, and point the runtime bundle at a client file that exists.
   - On Hugo v0.172.0 or later without native search enabled, the build must fall
-    back to FlexSearch and warn, as on older Hugo.
+    back to FlexSearch with its library and warn, as on older Hugo.
 
   Run after `pnpm build`, which vendors the modules these builds read.
 */
@@ -24,6 +24,7 @@ const INDEX = 'js/flexsearch-index.en.json'
 const BUNDLE = 'js/main.bundle.js'
 const NATIVE_META = '_search/meta.json'
 const WARNING = 'Falling back to the flexsearch engine'
+const LIBRARY = 'IndexedDB'
 
 const failures = []
 const fail = (msg) => failures.push(msg)
@@ -62,6 +63,8 @@ async function expectFallback (label, { dest, log }, reason) {
     if (!Array.isArray(docs) || docs.length === 0) fail(`${label}: ${INDEX} holds no documents`)
   }
   if (existsSync(join(dest, NATIVE_META))) fail(`${label}: ${NATIVE_META} is published although native search is not in effect`)
+  const bundle = await readFile(join(dest, BUNDLE), 'utf8')
+  if (!bundle.includes(LIBRARY)) fail(`${label}: ${BUNDLE} does not contain the FlexSearch library`)
   if (!log.includes(WARNING)) fail(`${label}: the build did not warn "${WARNING}"`)
   if (!log.includes(reason)) fail(`${label}: the fallback warning does not say "${reason}"`)
 }
@@ -90,13 +93,14 @@ try {
     }
     // The runtime imports the client by URL; it must be published at that URL.
     const bundle = await readFile(join(dest, BUNDLE), 'utf8')
-    const client = bundle.match(/const clientUrl = new URL\("([^"]+)"/)
+    const client = bundle.match(/new URL\("([^"]+)",\s*document\.baseURI\)/)
     if (!client) {
       fail(`${label}: ${BUNDLE} carries no search client URL, so the hugo backend was not emitted`)
     } else if (!existsSync(join(dest, client[1]))) {
       fail(`${label}: the bundle imports ${client[1]}, which is not published`)
     }
     if (bundle.includes('new FlexSearch.Document')) fail(`${label}: ${BUNDLE} still builds a FlexSearch index`)
+    if (bundle.includes(LIBRARY)) fail(`${label}: ${BUNDLE} still contains the unused FlexSearch library`)
   }
 } finally {
   await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })))

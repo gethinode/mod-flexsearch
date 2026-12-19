@@ -2,15 +2,15 @@
 {{- $match := .match | default "js/**.js" -}}
 {{- $page := .page -}}
 
-{{- warnf "Processing js pattern: %s" $match -}}
-{{ $files := sort (resources.Match $match) "Key" "asc" }}
-{{- range $index, $file := $files -}}
-    {{- warnf " - Processing file: %s" $file.Key }}
+{{- $bundle := partial "utilities/bundlev3.html" (dict
+    "page" $page
+    "match" $match
+    "filename" $filename
+    "basepath" "js"
+    "externals" (split (delimit site.Params.modules.flexsearch.externals ",") ",")
+    "debugging" true
+) -}}
+
+{{- with $bundle.bundle }}
+<script src="{{ .RelPermalink }}"></script>
 {{- end -}}
-
-{{ if gt (len $files) 0 }}
-    {{ $bundle := $files | resources.Concat $filename -}}
-    {{ $js := $bundle | resources.ExecuteAsTemplate $filename $page -}}
-
-    <script src="{{ $js.Permalink }}"></script>
-{{ end -}}
